@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S. Hub</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23061018' stroke='%234fe0ff' stroke-width='3'/><circle cx='16' cy='16' r='5' fill='%234fe0ff'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bg-grid"></div><div class="scan"></div>
+
+<!-- LOGIN -->
+<section id="login" class="center hidden">
+  <div class="panel login-box">
+    <svg class="reactor" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" class="r1"/><circle cx="50" cy="50" r="34" class="r2"/><circle cx="50" cy="50" r="12" class="core"/>
+      <g class="r3"><path d="M50 8v18M50 74v18M8 50h18M74 50h18M20 20l13 13M67 67l13 13M80 20L67 33M33 67L20 80"/></g></svg>
+    <h1>J.A.R.V.I.S. <span>HUB</span></h1>
+    <p class="sub">ACCESO RESTRINGIDO · INGENIERÍA DE MANUFACTURA</p>
+    <form id="loginForm">
+      <input id="email" type="email" placeholder="correo" required autocomplete="email">
+      <input id="pass" type="password" placeholder="contraseña (mín. 6)" required minlength="6" autocomplete="current-password">
+      <button class="btn primary" type="submit" id="btnLogin">INICIAR SESIÓN</button>
+      <button class="btn ghost" type="button" id="btnSignup">CREAR CUENTA</button>
+      <p id="loginMsg" class="msg"></p>
+    </form>
+  </div>
+</section>
+
+<!-- APP -->
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand"><svg class="mini" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="r1"/><circle cx="50" cy="50" r="14" class="core"/></svg>
+      <b>J.A.R.V.I.S.</b><span>HUB</span></div>
+    <nav id="nav">
+      <button data-v="home" class="on">INICIO</button>
+      <button data-v="notes">LIBRETAS</button>
+      <button data-v="files">ARCHIVOS</button>
+      <button data-v="settings">SISTEMA</button>
+    </nav>
+    <div class="clock"><div id="clk">--:--</div><small id="dt"></small></div>
+  </header>
+
+  <main>
+    <!-- INICIO -->
+    <section id="v-home" class="view">
+      <div class="hello"><h2 id="greet">Bienvenido</h2><p class="sub" id="who"></p></div>
+      <div class="stats" id="stats"></div>
+      <div class="sec-head"><h3>ACCESOS DIRECTOS</h3><button class="btn small" id="addShortcut">+ AGREGAR</button></div>
+      <div class="grid" id="shortcuts"></div>
+    </section>
+
+    <!-- LIBRETAS -->
+    <section id="v-notes" class="view hidden">
+      <div class="split">
+        <aside class="panel side">
+          <div class="sec-head"><h3>LIBRETAS</h3><button class="btn small" id="addNb">+</button></div>
+          <ul id="nbList" class="list"></ul>
+        </aside>
+        <aside class="panel side mid">
+          <div class="sec-head"><h3 id="nbTitle">NOTAS</h3><button class="btn small" id="addNote">+ NOTA</button></div>
+          <ul id="noteList" class="list"></ul>
+        </aside>
+        <div class="panel editor" id="editor">
+          <p class="empty">Selecciona o crea una nota.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARCHIVOS -->
+    <section id="v-files" class="view hidden">
+      <div class="sec-head"><h3>ARCHIVOS E IMÁGENES</h3>
+        <div><select id="fileFilter"></select>
+        <button class="btn small" id="upBtn">+ SUBIR</button></div></div>
+      <input type="file" id="upInput" multiple hidden>
+      <div id="drop" class="drop">Arrastra archivos aquí o usa “Subir”</div>
+      <div class="grid files" id="fileGrid"></div>
+    </section>
+
+    <!-- SISTEMA -->
+    <section id="v-settings" class="view hidden">
+      <div class="panel pad">
+        <h3>SISTEMA</h3>
+        <p class="sub" id="acct"></p>
+        <div class="row">
+          <button class="btn" id="btnBackup">⬇ EXPORTAR RESPALDO (JSON)</button>
+          <button class="btn ghost" id="btnLogout">CERRAR SESIÓN</button>
+        </div>
+        <p class="hint">El respaldo incluye accesos, libretas y notas. Los archivos subidos quedan en tu almacenamiento de Supabase; descárgalos desde la sección Archivos si quieres copia local.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- MODAL -->
+<dialog id="dlg"><form method="dialog" id="dlgForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div>
+  <div class="row end"><button value="cancel" class="btn ghost" type="button" id="dlgCancel">CANCELAR</button><button class="btn primary" value="ok">ACEPTAR</button></div></form></dialog>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
