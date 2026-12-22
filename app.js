@@ -5,7 +5,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BUCKET = 'hub-files';
 let user = null;
-const S = { shortcuts: [], notebooks: [], notes: [], files: [], nb: null, note: null };
+const S = { shortcuts: [], notebooks: [], notes: [], files: [], folders: [], cwd: null, nb: null, note: null };
 
 /* ---------- utilidades ---------- */
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
@@ -15,7 +15,9 @@ function safeHref(u) { try { const p = new URL(u).protocol; return ['http:', 'ht
 function ask(title, fields) {
   return new Promise(res => {
     const d = $('#dlg'); $('#dlgTitle').textContent = title;
-    $('#dlgBody').innerHTML = fields.map(f => `<label>${esc(f.label)}</label><input name="${f.name}" value="${esc(f.value || '')}" ${f.req ? 'required' : ''} placeholder="${esc(f.ph || '')}">`).join('');
+    $('#dlgBody').innerHTML = fields.map(f => `<label>${esc(f.label)}</label>` + (f.options
+      ? `<select name="${f.name}">${f.options.map(([v, t]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : `<input name="${f.name}" value="${esc(f.value || '')}" ${f.req ? 'required' : ''} placeholder="${esc(f.ph || '')}">`)).join('');
     const form = $('#dlgForm');
     const done = ok => { d.close(); form.onsubmit = null; res(ok ? Object.fromEntries(fields.map(f => [f.name, form.elements[f.name].value.trim()])) : null); };
     form.onsubmit = e => { e.preventDefault(); done(true); };
@@ -62,18 +64,25 @@ sb.auth.getSession().then(({ data }) => { if (!data.session) showLogin(true); })
 
 /* ---------- datos ---------- */
 async function loadAll() {
-  const [a, b, c, d] = await Promise.all([
+  const [a, b, c, d, f] = await Promise.all([
     sb.from('shortcuts').select('*').order('created_at'),
     sb.from('notebooks').select('*').order('created_at'),
     sb.from('notes').select('*').order('updated_at', { ascending: false }),
-    sb.from('files').select('*').order('created_at', { ascending: false })]);
+    sb.from('files').select('*').order('created_at', { ascending: false }),
+    sb.from('folders').select('*').order('name')]);
   const err = [a, b, c, d].find(r => r.error);
-  if (err) { toast('Error de base de datos: ' + err.error.message + ' (¿corriste setup.sql?)'); }
-  S.shortcuts = a.data || []; S.notebooks = b.data || []; S.notes = c.data || []; S.files = d.data || [];
+  if (err) toast('Error de base de datos: ' + err.error.message + ' (¿corriste setup.sql?)');
+  S.shortcuts = a.data || []; S.notebooks = b.data || []; S.notes = c.data || []; S.files = d.data || []; S.folders = f.data || [];
+  if (f.error) showErr('Falta ejecutar setup2.sql en Supabase (SQL Editor) para activar las carpetas.');
+  if (!S.notebooks.length && !S._seeded && !b.error) {   // primera vez: libreta y nota de ejemplo
+    S._seeded = true;
+    const nb = await sb.from('notebooks').insert({ name: 'General' }).select().single();
+    if (nb.data) { await sb.from('notes').insert({ notebook_id: nb.data.id, title: 'Mi primera nota', content: 'Una LIBRETA es un tema (ej. CNC, Calidad, Proyectos).\nDentro de cada libreta creas NOTAS con el botón + NOTA.\nLo que escribas aquí se guarda solo.' }); S.nb = nb.data.id; return loadAll(); }
+  }
   if (!S.nb && S.notebooks.length) S.nb = S.notebooks[0].id;
   renderAll();
 }
-function renderAll() { renderHome(); renderNotebooks(); renderNotes(); renderEditor(); renderFilter(); renderFiles(); }
+function renderAll() { renderHome(); renderNotebooks(); renderNotes(); renderEditor(); renderExplorer(); }
 
 /* ---------- navegación ---------- */
 $('#nav').addEventListener('click', e => {
@@ -126,7 +135,7 @@ function renderNotes() {
 }
 function renderEditor() {
   const n = S.notes.find(x => x.id === S.note); const ed = $('#editor');
-  if (!n) { ed.innerHTML = '<p class="empty">Selecciona o crea una nota.</p>'; return; }
+  if (!n) { ed.innerHTML = '<p class="empty">① Una <b>libreta</b> es un tema (CNC, Calidad…).<br>② Elige una libreta a la izquierda.<br>③ Crea una nota con <b>+ NOTA</b> y escribe.<br><br>Para subir PDF o imágenes usa la sección <b>MI PC</b>.</p>'; return; }
   ed.innerHTML = `<input class="t" id="nTitle" placeholder="Título" value="${esc(n.title)}">
     <textarea id="nBody" placeholder="Escribe aquí…">${esc(n.content)}</textarea><div class="status" id="nStat">GUARDADO</div>`;
   let h; const save = () => {
@@ -160,50 +169,147 @@ $('#addNote').onclick = async () => {
   if (error) return toast(error.message); S.note = data.id; await loadAll(); $('#nTitle')?.select();
 };
 
-/* ---------- ARCHIVOS ---------- */
-function renderFilter() {
-  const f = $('#fileFilter'), cur = f.value;
-  f.innerHTML = '<option value="">Todos</option>' + S.notebooks.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('') + '<option value="none">Sin libreta</option>';
-  f.value = cur;
-}
-$('#fileFilter').onchange = renderFiles;
-async function renderFiles() {
-  const f = $('#fileFilter').value;
-  const list = S.files.filter(x => !f || (f === 'none' ? !x.notebook_id : x.notebook_id === f));
-  const imgs = list.filter(x => (x.type || '').startsWith('image/'));
-  let urls = {};
-  if (imgs.length) { const { data } = await sb.storage.from(BUCKET).createSignedUrls(imgs.map(i => i.path), 3600); (data || []).forEach(d => { if (d.signedUrl) urls[d.path] = d.signedUrl; }); }
-  $('#fileGrid').innerHTML = list.map(x => `<div class="panel card" data-id="${x.id}">
-    <div class="thumb">${urls[x.path] ? `<img src="${esc(urls[x.path])}" alt="">` : fileIcon(x)}</div>
-    <div class="tt">${esc(x.name)}</div><small>${fmtSize(x.size)}</small>
-    <div class="act"><button class="btn small" data-dl="${x.id}">⬇</button><button class="btn small danger" data-rm="${x.id}">✕</button></div></div>`).join('')
-    || '<p class="sub">Sin archivos.</p>';
-}
+/* ---------- EXPLORADOR (estilo archivos de PC) ---------- */
+let mode = 'grid', renderTok = 0;
+const kids = id => S.folders.filter(f => (f.parent_id || null) === (id || null));
+const pathOf = id => { const a = []; let c = S.folders.find(f => f.id === id); while (c) { a.unshift(c); c = S.folders.find(f => f.id === c.parent_id); } return a; };
+const descendants = id => [id, ...kids(id).flatMap(k => descendants(k.id))];
+const showErr = m => { const e = $('#xErr'); e.textContent = '⚠ ' + niceErr(String(m)) + '   (clic para cerrar)'; e.classList.remove('hidden'); };
+const niceErr = m => /maximum allowed size|too large|413/i.test(m) ? 'El archivo es demasiado grande (límite 50 MB en el plan gratis).' : /folder_id|"folders"|folders/.test(m) && /column|relation|schema|exist/i.test(m) ? 'Falta ejecutar setup2.sql en Supabase (SQL Editor).' : m;
+$('#xErr').onclick = () => $('#xErr').classList.add('hidden');
 const fileIcon = x => { const t = x.type || '', n = x.name.toLowerCase();
-  return t.includes('pdf') ? '📕' : /xls|csv/.test(n) ? '📊' : /doc/.test(n) ? '📄' : /ppt/.test(n) ? '📽' : /zip|rar|7z/.test(n) ? '🗜' : /dwg|dxf|step|stp|igs|nc|tap/.test(n) ? '⚙' : t.startsWith('video') ? '🎞' : '📎'; };
-async function upload(fileList) {
-  const f = $('#fileFilter').value, nbid = f && f !== 'none' ? f : null;
+  return t.includes('pdf') || n.endsWith('.pdf') ? '📕' : /\.(xls|xlsx|csv)$/.test(n) ? '📊' : /\.(doc|docx)$/.test(n) ? '📄' : /\.(ppt|pptx)$/.test(n) ? '📽' : /\.(zip|rar|7z)$/.test(n) ? '🗜' : /\.(dwg|dxf|step|stp|igs|nc|tap|mcam|sldprt)$/.test(n) ? '⚙' : t.startsWith('video') ? '🎞' : t.startsWith('audio') ? '🎵' : t.startsWith('image') ? '🖼' : '📎'; };
+
+async function renderExplorer() {
+  const tok = ++renderTok;
+  if (S.cwd && !S.folders.some(f => f.id === S.cwd)) S.cwd = null;
+  const tree = (pid, d) => kids(pid).map(f => `<div class="tn ${f.id === S.cwd ? 'on' : ''}" style="padding-left:${10 + d * 14}px" data-go="${f.id}" data-drop="${f.id}">📁 ${esc(f.name)}</div>${tree(f.id, d + 1)}`).join('');
+  $('#xTree').innerHTML = `<div class="tn ${!S.cwd ? 'on' : ''}" data-go="root" data-drop="root">🖥 Mi PC</div>` + tree(null, 1);
+  $('#crumbs').innerHTML = [`<span data-go="root" data-drop="root">🖥 Mi PC</span>`, ...pathOf(S.cwd).map(f => `<span data-go="${f.id}" data-drop="${f.id}">${esc(f.name)}</span>`)].join('<i>›</i>');
+
+  const q = $('#xSearch').value.trim().toLowerCase();
+  const folders = q ? S.folders.filter(f => f.name.toLowerCase().includes(q)) : kids(S.cwd);
+  const files = q ? S.files.filter(f => f.name.toLowerCase().includes(q)) : S.files.filter(f => (f.folder_id || null) === (S.cwd || null));
+  const imgs = files.filter(x => (x.type || '').startsWith('image/'));
+  const urls = {};
+  if (imgs.length) {
+    const { data } = await sb.storage.from(BUCKET).createSignedUrls(imgs.map(i => i.path), 3600);
+    (data || []).forEach(d => { if (d.signedUrl) urls[d.path] = d.signedUrl; });
+  }
+  if (tok !== renderTok) return;
+
+  const item = (kind, o, icon, meta) => `<div class="xi" draggable="true" data-kind="${kind}" data-id="${o.id}" ${kind === 'folder' ? `data-drop="${o.id}"` : ''}>
+    <div class="xic">${icon}</div><div class="xn" title="${esc(o.name)}">${esc(o.name)}</div><div class="xm">${meta}</div>
+    <div class="xa">${kind === 'file' ? '<button data-act="dl" title="Descargar">⬇</button>' : ''}<button data-act="ren" title="Renombrar">✎</button><button data-act="mv" title="Mover a…">➜</button><button data-act="rm" title="Borrar">✕</button></div></div>`;
+  const html = folders.map(f => item('folder', f, '📁', (kids(f.id).length + S.files.filter(x => x.folder_id === f.id).length) + ' elementos')).join('')
+    + files.map(x => item('file', x, urls[x.path] ? `<img src="${esc(urls[x.path])}" alt="">` : fileIcon(x), fmtSize(x.size) + ' · ' + new Date(x.created_at).toLocaleDateString('es-MX'))).join('');
+  $('#xList').className = 'xlist ' + mode;
+  $('#xList').innerHTML = html || `<p class="xempty">${q ? 'Sin resultados.' : 'Carpeta vacía.<br>Arrastra archivos aquí, o usa <b>⬆ SUBIR</b> / <b>+ CARPETA</b>.'}</p>`;
+}
+
+/* navegación */
+const vf = $('#v-files');
+vf.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]'); if (!go) return;
+  S.cwd = go.dataset.go === 'root' ? null : go.dataset.go; $('#xSearch').value = ''; renderExplorer();
+});
+$('#xUp').onclick = () => { const c = S.folders.find(f => f.id === S.cwd); S.cwd = c ? c.parent_id || null : null; renderExplorer(); };
+$('#xSearch').oninput = renderExplorer;
+$('#xView').onclick = () => { mode = mode === 'grid' ? 'list' : 'grid'; $('#xView').textContent = mode === 'grid' ? '☰ LISTA' : '▦ ICONOS'; renderExplorer(); };
+$('#xNewF').onclick = async () => {
+  const r = await ask('Nueva carpeta', [{ name: 'name', label: 'Nombre', req: true, ph: 'Planos, Manuales, Proveedores…' }]); if (!r) return;
+  const { error } = await sb.from('folders').insert({ name: r.name, parent_id: S.cwd }); error ? showErr(error.message) : loadAll();
+};
+
+/* acciones por elemento */
+$('#xList').addEventListener('click', async e => {
+  const it = e.target.closest('.xi'); if (!it) return;
+  const kind = it.dataset.kind, id = it.dataset.id, b = e.target.closest('button');
+  const o = (kind === 'folder' ? S.folders : S.files).find(x => x.id === id); if (!o) return;
+  if (!b) { if (kind === 'folder') { S.cwd = id; $('#xSearch').value = ''; renderExplorer(); } else preview(o); return; }
+  const act = b.dataset.act;
+  if (act === 'dl') return download(o);
+  if (act === 'ren') {
+    const r = await ask('Renombrar', [{ name: 'name', label: 'Nuevo nombre', value: o.name, req: true }]); if (!r) return;
+    const { error } = await sb.from(kind === 'folder' ? 'folders' : 'files').update({ name: r.name }).eq('id', id); return error ? showErr(error.message) : loadAll();
+  }
+  if (act === 'mv') {
+    const bad = kind === 'folder' ? descendants(id) : [];
+    const opts = [['root', '🖥 Mi PC'], ...S.folders.filter(f => !bad.includes(f.id)).map(f => [f.id, '📁 ' + pathOf(f.id).map(n => n.name).join(' / ')])];
+    const r = await ask('Mover a…', [{ name: 'to', label: 'Carpeta destino', options: opts, value: (o.parent_id || o.folder_id || 'root') }]); if (!r) return;
+    return moveItem(kind, id, r.to === 'root' ? null : r.to);
+  }
+  if (act === 'rm') {
+    if (!await confirmDlg(kind === 'folder' ? `¿Borrar la carpeta "${o.name}" y TODO su contenido?` : `¿Borrar "${o.name}"?`)) return;
+    const paths = kind === 'folder' ? S.files.filter(x => descendants(id).includes(x.folder_id)).map(x => x.path) : [o.path];
+    if (paths.length) await sb.storage.from(BUCKET).remove(paths);
+    const { error } = await sb.from(kind === 'folder' ? 'folders' : 'files').delete().eq('id', id);
+    error ? showErr(error.message) : loadAll();
+  }
+});
+async function moveItem(kind, id, target) {
+  if (kind === 'folder' && descendants(id).includes(target)) return showErr('No puedes mover una carpeta dentro de sí misma.');
+  const { error } = kind === 'folder' ? await sb.from('folders').update({ parent_id: target }).eq('id', id) : await sb.from('files').update({ folder_id: target }).eq('id', id);
+  error ? showErr(error.message) : loadAll();
+}
+async function download(x) {
+  const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(x.path, 120, { download: x.name });
+  error ? showErr(error.message) : (location.href = data.signedUrl);
+}
+
+/* vista previa */
+let pvUrl = null;
+const pv = $('#pv');
+function closePv() { if (pvUrl) URL.revokeObjectURL(pvUrl); pvUrl = null; $('#pvBody').innerHTML = ''; pv.close(); }
+$('#pvX').onclick = closePv; pv.addEventListener('cancel', e => { e.preventDefault(); closePv(); });
+async function preview(x) {
+  $('#pvName').textContent = x.name; $('#pvDl').onclick = () => download(x);
+  $('#pvBody').innerHTML = '<p class="xempty">Cargando…</p>'; pv.showModal();
+  const t = x.type || '', n = x.name.toLowerCase();
+  try {
+    if (t.startsWith('image/') || t.startsWith('video/') || t.startsWith('audio/')) {
+      const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(x.path, 600); if (error) throw error;
+      $('#pvBody').innerHTML = t.startsWith('image/') ? `<img src="${esc(data.signedUrl)}" alt="">` : `<${t.startsWith('video/') ? 'video' : 'audio'} src="${esc(data.signedUrl)}" controls autoplay></${t.startsWith('video/') ? 'video' : 'audio'}>`;
+    } else if (t.includes('pdf') || n.endsWith('.pdf')) {
+      const { data, error } = await sb.storage.from(BUCKET).download(x.path); if (error) throw error;
+      pvUrl = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      $('#pvBody').innerHTML = `<iframe src="${pvUrl}"></iframe>`;
+    } else if ((/\.(txt|csv|json|md|nc|tap|log)$/.test(n)) && x.size < 2e6) {
+      const { data, error } = await sb.storage.from(BUCKET).download(x.path); if (error) throw error;
+      $('#pvBody').innerHTML = `<pre>${esc(await data.text())}</pre>`;
+    } else $('#pvBody').innerHTML = `<p class="xempty">${fileIcon(x)}<br>Sin vista previa para este tipo.<br>Usa ⬇ para descargarlo.</p>`;
+  } catch (er) { $('#pvBody').innerHTML = `<p class="xempty">No se pudo abrir: ${esc(er.message || er)}</p>`; }
+}
+
+/* subir */
+async function upload(fileList, target = S.cwd) {
   for (const file of fileList) {
     toast('Subiendo ' + file.name + '…');
     const path = `${user.id}/${Date.now()}_${file.name.replace(/[^\w.\-]+/g, '_')}`;
     const up = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream' });
-    if (up.error) { toast('Error: ' + up.error.message); continue; }
-    const ins = await sb.from('files').insert({ name: file.name, path, size: file.size, type: file.type, notebook_id: nbid });
-    if (ins.error) toast(ins.error.message);
+    if (up.error) { showErr(file.name + ': ' + up.error.message); continue; }
+    const ins = await sb.from('files').insert({ name: file.name, path, size: file.size, type: file.type, folder_id: target });
+    if (ins.error) { await sb.storage.from(BUCKET).remove([path]); showErr(ins.error.message); }
   }
   toast('Listo'); loadAll();
 }
 $('#upBtn').onclick = () => $('#upInput').click();
 $('#upInput').onchange = e => { upload([...e.target.files]); e.target.value = ''; };
-const drop = $('#drop');
-['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
-['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-drop.addEventListener('drop', e => upload([...e.dataTransfer.files]));
-$('#fileGrid').addEventListener('click', async e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.dl) { const x = S.files.find(y => y.id === b.dataset.dl); const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(x.path, 120, { download: x.name }); error ? toast(error.message) : (location.href = data.signedUrl); }
-  if (b.dataset.rm) { const x = S.files.find(y => y.id === b.dataset.rm); if (await confirmDlg('¿Borrar ' + x.name + '?')) { await sb.storage.from(BUCKET).remove([x.path]); await sb.from('files').delete().eq('id', x.id); loadAll(); } }
+
+/* arrastrar y soltar (mover dentro y subir desde la PC) */
+const clearOver = () => $$('.over').forEach(x => x.classList.remove('over'));
+vf.addEventListener('dragstart', e => { const it = e.target.closest('.xi'); if (it) e.dataTransfer.setData('text/x-hub', it.dataset.kind + ':' + it.dataset.id); });
+vf.addEventListener('dragover', e => { e.preventDefault(); clearOver(); (e.target.closest('[data-drop]') || $('#xMain')).classList.add('over'); });
+vf.addEventListener('dragleave', e => { if (!e.relatedTarget) clearOver(); });
+vf.addEventListener('dragend', clearOver);
+vf.addEventListener('drop', e => {
+  e.preventDefault(); clearOver();
+  const t = e.target.closest('[data-drop]'), target = t ? (t.dataset.drop === 'root' ? null : t.dataset.drop) : S.cwd;
+  const hub = e.dataTransfer.getData('text/x-hub');
+  if (hub) { const [k, id] = hub.split(':'); return moveItem(k, id, target); }
+  if (e.dataTransfer.files.length) upload([...e.dataTransfer.files], target);
 });
+['dragover', 'drop'].forEach(ev => window.addEventListener(ev, e => e.preventDefault()));
 
 /* ---------- respaldo ---------- */
 $('#btnBackup').onclick = () => {

@@ -35,7 +35,7 @@
     <nav id="nav">
       <button data-v="home" class="on">INICIO</button>
       <button data-v="notes">LIBRETAS</button>
-      <button data-v="files">ARCHIVOS</button>
+      <button data-v="files">MI PC</button>
       <button data-v="settings">SISTEMA</button>
     </nav>
     <div class="clock"><div id="clk">--:--</div><small id="dt"></small></div>
@@ -62,19 +62,29 @@
           <ul id="noteList" class="list"></ul>
         </aside>
         <div class="panel editor" id="editor">
-          <p class="empty">Selecciona o crea una nota.</p>
+          <p class="empty">① Una <b>libreta</b> es un tema (CNC, Calidad…).<br>② Elige una libreta a la izquierda.<br>③ Crea una nota con <b>+ NOTA</b> y escribe.<br><br>Para subir PDF o imágenes usa la sección <b>MI PC</b>.</p>
         </div>
       </div>
     </section>
 
-    <!-- ARCHIVOS -->
+    <!-- ARCHIVOS: explorador -->
     <section id="v-files" class="view hidden">
-      <div class="sec-head"><h3>ARCHIVOS E IMÁGENES</h3>
-        <div><select id="fileFilter"></select>
-        <button class="btn small" id="upBtn">+ SUBIR</button></div></div>
+      <div id="xErr" class="xerr hidden"></div>
+      <div class="panel xp">
+        <div class="xp-bar">
+          <button class="btn small" id="xUp" title="Subir un nivel">↑</button>
+          <div id="crumbs" class="crumbs"></div>
+          <input id="xSearch" placeholder="🔍 Buscar archivos…">
+          <button class="btn small" id="xView">☰ LISTA</button>
+          <button class="btn small" id="xNewF">+ CARPETA</button>
+          <button class="btn small primary" id="upBtn">⬆ SUBIR</button>
+        </div>
+        <div class="xp-body">
+          <aside id="xTree" class="xp-tree"></aside>
+          <div id="xMain" class="xp-main"><div id="xList" class="xlist grid"></div></div>
+        </div>
+      </div>
       <input type="file" id="upInput" multiple hidden>
-      <div id="drop" class="drop">Arrastra archivos aquí o usa “Subir”</div>
-      <div class="grid files" id="fileGrid"></div>
     </section>
 
     <!-- SISTEMA -->
@@ -95,6 +105,7 @@
 <!-- MODAL -->
 <dialog id="dlg"><form method="dialog" id="dlgForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div>
   <div class="row end"><button value="cancel" class="btn ghost" type="button" id="dlgCancel">CANCELAR</button><button class="btn primary" value="ok">ACEPTAR</button></div></form></dialog>
+<dialog id="pv"><div class="pv-head"><b id="pvName"></b><span><button class="btn small" id="pvDl">⬇ DESCARGAR</button> <button class="btn small ghost" id="pvX">✕ CERRAR</button></span></div><div id="pvBody"></div></dialog>
 <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
