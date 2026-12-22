@@ -8,7 +8,8 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="bg-grid"></div><div class="scan"></div>
+<div class="bg-grid"></div><canvas id="fx"></canvas><div class="scan"></div>
+<div id="boot" class="hidden"><div class="boot-in"><svg class="reactor" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" class="r1"/><circle cx="50" cy="50" r="34" class="r2"/><circle cx="50" cy="50" r="12" class="core"/></svg><p class="b1">INICIALIZANDO SISTEMA…</p><p class="b2">VERIFICANDO IDENTIDAD… OK</p><p class="b3">ACCESO CONCEDIDO · BIENVENIDO, INGENIERO</p></div></div>
 
 <!-- LOGIN -->
 <section id="login" class="center hidden">
@@ -38,16 +39,34 @@
       <button data-v="files">MI PC</button>
       <button data-v="settings">SISTEMA</button>
     </nav>
-    <div class="clock"><div id="clk">--:--</div><small id="dt"></small></div>
+    <button class="btn small" id="btnSearch" title="Buscar (Ctrl+K)">🔍 BUSCAR · Ctrl+K</button><div class="clock"><div id="clk">--:--</div></div>
   </header>
 
   <main>
     <!-- INICIO -->
     <section id="v-home" class="view">
-      <div class="hello"><h2 id="greet">Bienvenido</h2><p class="sub" id="who"></p></div>
-      <div class="stats" id="stats"></div>
-      <div class="sec-head"><h3>ACCESOS DIRECTOS</h3><button class="btn small" id="addShortcut">+ AGREGAR</button></div>
-      <div class="grid" id="shortcuts"></div>
+      <div id="hErr" class="xerr hidden"></div>
+      <div class="panel hero">
+        <div id="arc" class="arc"></div>
+        <div class="hero-m">
+          <p class="sub" id="status">SISTEMAS EN LÍNEA</p>
+          <h2 id="greet">Bienvenido</h2>
+          <p class="sub" id="who"></p>
+          <div class="hclock"><span id="hclk">--:--</span><small id="dt"></small></div>
+        </div>
+        <div class="rings" id="rings"></div>
+      </div>
+
+      <div class="home-grid">
+        <aside class="panel pad tasks">
+          <div class="sec-head"><h3>TAREAS</h3><div><button class="btn small ghost" id="clearDone" title="Borrar las hechas">LIMPIAR</button> <button class="btn small" id="addTask">+ TAREA</button></div></div>
+          <ul id="taskList" class="tlist"></ul>
+        </aside>
+        <div class="acc">
+          <div class="sec-head"><h3>ACCESOS DIRECTOS</h3><button class="btn small" id="addShortcut">+ ACCESO</button></div>
+          <div id="shortcuts"></div>
+        </div>
+      </div>
     </section>
 
     <!-- LIBRETAS -->
@@ -106,6 +125,7 @@
 <dialog id="dlg"><form method="dialog" id="dlgForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div>
   <div class="row end"><button value="cancel" class="btn ghost" type="button" id="dlgCancel">CANCELAR</button><button class="btn primary" value="ok">ACEPTAR</button></div></form></dialog>
 <dialog id="pv"><div class="pv-head"><b id="pvName"></b><span><button class="btn small" id="pvDl">⬇ DESCARGAR</button> <button class="btn small ghost" id="pvX">✕ CERRAR</button></span></div><div id="pvBody"></div></dialog>
+<dialog id="sr"><input id="srQ" placeholder="Buscar en todo…  (Esc para cerrar)" autocomplete="off"><ul id="srList"></ul></dialog>
 <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>

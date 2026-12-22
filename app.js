@@ -5,7 +5,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BUCKET = 'hub-files';
 let user = null;
-const S = { shortcuts: [], notebooks: [], notes: [], files: [], folders: [], cwd: null, nb: null, note: null };
+const S = { shortcuts: [], notebooks: [], notes: [], files: [], folders: [], tasks: [], cwd: null, nb: null, note: null };
 
 /* ---------- utilidades ---------- */
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
@@ -17,7 +17,8 @@ function ask(title, fields) {
     const d = $('#dlg'); $('#dlgTitle').textContent = title;
     $('#dlgBody').innerHTML = fields.map(f => `<label>${esc(f.label)}</label>` + (f.options
       ? `<select name="${f.name}">${f.options.map(([v, t]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
-      : `<input name="${f.name}" value="${esc(f.value || '')}" ${f.req ? 'required' : ''} placeholder="${esc(f.ph || '')}">`)).join('');
+      : `<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value || '')}" ${f.req ? 'required' : ''} placeholder="${esc(f.ph || '')}" ${f.list ? `list="dl_${f.name}"` : ''}>`
+        + (f.list ? `<datalist id="dl_${f.name}">${f.list.map(v => `<option value="${esc(v)}">`).join('')}</datalist>` : ''))).join('');
     const form = $('#dlgForm');
     const done = ok => { d.close(); form.onsubmit = null; res(ok ? Object.fromEntries(fields.map(f => [f.name, form.elements[f.name].value.trim()])) : null); };
     form.onsubmit = e => { e.preventDefault(); done(true); };
@@ -32,6 +33,7 @@ const confirmDlg = async msg => { const r = await ask(msg, [{ name: 'x', label: 
 function tick() {
   const n = new Date();
   $('#clk').textContent = n.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  $('#hclk').textContent = n.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
   $('#dt').textContent = n.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
   const h = n.getHours();
   $('#greet').textContent = (h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches') + ', Ingeniero';
@@ -57,22 +59,24 @@ sb.auth.onAuthStateChange((_ev, session) => {
   const nu = session?.user || null;
   if (nu?.id === user?.id) return;
   user = nu;
-  if (user) { showLogin(false); $('#who').textContent = user.email; $('#acct').textContent = 'Sesión: ' + user.email; loadAll(); }
+  if (user) { showLogin(false); boot(); $('#who').textContent = user.email; $('#acct').textContent = 'Sesión: ' + user.email; loadAll(); }
   else showLogin(true);
 });
 sb.auth.getSession().then(({ data }) => { if (!data.session) showLogin(true); });
 
 /* ---------- datos ---------- */
 async function loadAll() {
-  const [a, b, c, d, f] = await Promise.all([
+  const [a, b, c, d, f, tk] = await Promise.all([
     sb.from('shortcuts').select('*').order('created_at'),
     sb.from('notebooks').select('*').order('created_at'),
     sb.from('notes').select('*').order('updated_at', { ascending: false }),
     sb.from('files').select('*').order('created_at', { ascending: false }),
-    sb.from('folders').select('*').order('name')]);
+    sb.from('folders').select('*').order('name'),
+    sb.from('tasks').select('*').order('created_at', { ascending: false })]);
   const err = [a, b, c, d].find(r => r.error);
   if (err) toast('Error de base de datos: ' + err.error.message + ' (¿corriste setup.sql?)');
   S.shortcuts = a.data || []; S.notebooks = b.data || []; S.notes = c.data || []; S.files = d.data || []; S.folders = f.data || [];
+  S.tasks = tk.data || []; if (tk.error) homeErr('Tareas: ' + tk.error.message + ' — falta ejecutar setup3.sql en Supabase.');
   if (f.error) showErr('Carpetas: ' + f.error.message + ' [' + (f.error.code || '') + ']');
   if (!S.notebooks.length && !S._seeded && !b.error) {   // primera vez: libreta y nota de ejemplo
     S._seeded = true;
@@ -91,33 +95,146 @@ $('#nav').addEventListener('click', e => {
   $$('.view').forEach(v => v.classList.toggle('hidden', v.id !== 'v-' + b.dataset.v));
 });
 
-/* ---------- INICIO / accesos ---------- */
-function renderHome() {
-  $('#stats').innerHTML = [['ACCESOS', S.shortcuts.length], ['LIBRETAS', S.notebooks.length], ['NOTAS', S.notes.length], ['ARCHIVOS', S.files.length]]
-    .map(([l, n]) => `<div class="panel stat"><b>${n}</b><span>${l}</span></div>`).join('');
-  $('#shortcuts').innerHTML = S.shortcuts.length ? S.shortcuts.map(s =>
-    `<a class="panel card" href="${esc(safeHref(s.url))}" target="_blank" rel="noopener noreferrer">
-      <span class="ic">${esc(s.icon || '🔗')}</span><span class="tt">${esc(s.title)}</span>
-      <span class="x"><button data-e="${s.id}" title="Editar">✎</button><button data-d="${s.id}" title="Borrar">✕</button></span></a>`).join('')
-    : '<p class="sub">Aún no hay accesos. Agrega el primero.</p>';
+/* ---------- INICIO ---------- */
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const PRI = { alta: 0, media: 1, baja: 2 };
+const CAT_COLORS = ['#4fe0ff', '#f5b83d', '#e23636', '#5ee38b', '#b48cff', '#ff8a3d'];
+const catColor = c => { let h = 0; for (const ch of c) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CAT_COLORS[h % CAT_COLORS.length]; };
+const homeErr = m => { const e = $('#hErr'); e.textContent = '⚠ ' + m + '   (clic para cerrar)'; e.classList.remove('hidden'); };
+$('#hErr').onclick = () => $('#hErr').classList.add('hidden');
+const goView = v => $(`#nav button[data-v="${v}"]`).click();
+
+function ring(pct, label, val, color) {
+  const r = 42, c = 2 * Math.PI * r, off = c * (1 - Math.min(1, Math.max(0, pct)));
+  return `<div class="ring"><div class="rg"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" class="rb"/><circle cx="50" cy="50" r="${r}" class="rf" style="stroke:${color};stroke-dasharray:${c};stroke-dashoffset:${off}"/></svg><b>${val}</b></div><span>${label}</span></div>`;
 }
+function buildArc() {
+  let seg = '', ticks = '';
+  for (let i = 0; i < 10; i++) seg += `<rect x="46" y="12" width="8" height="15" rx="1.5" transform="rotate(${i * 36} 50 50)" class="seg"/>`;
+  for (let i = 0; i < 60; i++) ticks += `<line x1="50" y1="1.5" x2="50" y2="${i % 5 ? 3.8 : 6}" transform="rotate(${i * 6} 50 50)"/>`;
+  $('#arc').innerHTML = `<svg viewBox="0 0 100 100"><g class="ticks">${ticks}</g><circle cx="50" cy="50" r="41" class="a1"/><g class="segs">${seg}</g><circle cx="50" cy="50" r="28" class="a2"/><circle cx="50" cy="50" r="20" class="a3"/><polygon points="50,38 60.4,44 60.4,56 50,62 39.6,56 39.6,44" class="a4"/><circle cx="50" cy="50" r="6" class="core"/></svg>`;
+}
+buildArc();
+
+function renderHome() {
+  const today = ymd(new Date());
+  const open = S.tasks.filter(t => !t.done), done = S.tasks.length - open.length;
+  const dueNow = open.filter(t => t.due && t.due <= today).length;
+  const used = S.files.reduce((a, f) => a + (f.size || 0), 0);
+  $('#rings').innerHTML =
+    ring(S.tasks.length ? done / S.tasks.length : 0, 'TAREAS HECHAS', S.tasks.length ? Math.round(done / S.tasks.length * 100) + '%' : '0%', '#5ee38b') +
+    ring(open.length ? dueNow / open.length : 0, 'VENCEN YA', dueNow, dueNow ? '#e23636' : '#4fe0ff') +
+    ring(used / 1073741824, 'ALMACÉN', fmtSize(used), '#f5b83d');
+  $('#status').textContent = `SISTEMAS EN LÍNEA · ${open.length} PENDIENTE${open.length === 1 ? '' : 'S'} · ${S.notes.length} NOTAS · ${S.files.length} ARCHIVOS`;
+
+  /* tareas */
+  const key = t => t.due || '9999-99-99';
+  const ol = [...open].sort((a, b) => key(a).localeCompare(key(b)) || (PRI[a.priority] ?? 1) - (PRI[b.priority] ?? 1));
+  const dl = S.tasks.filter(t => t.done).slice(0, 4);
+  const item = t => {
+    const od = !t.done && t.due && t.due < today, td = t.due === today;
+    return `<li class="task ${t.done ? 'done' : ''} p-${esc(t.priority || 'media')}"><button class="chk" data-t="${t.id}" title="Marcar">${t.done ? '✔' : ''}</button><span class="tx">${esc(t.title)}</span>${t.due ? `<small class="due ${od ? 'od' : td ? 'td' : ''}">${od ? 'VENCIDA ' : td ? 'HOY ' : ''}${t.due.slice(5).split('-').reverse().join('/')}</small>` : ''}<button class="tdel" data-td="${t.id}" title="Borrar">✕</button></li>`;
+  };
+  $('#taskList').innerHTML = (ol.length || dl.length) ? ol.map(item).join('') + dl.map(item).join('') : '<li class="sub">Sin tareas. Agrega la primera con + TAREA.</li>';
+
+  /* accesos por categoría */
+  const cats = [...new Set(S.shortcuts.map(s => s.category || 'General'))].sort((a, b) => a.localeCompare(b));
+  $('#shortcuts').innerHTML = cats.length ? cats.map(c => {
+    const list = S.shortcuts.filter(s => (s.category || 'General') === c);
+    return `<div class="cat" style="--cc:${catColor(c)}"><div class="cat-h"><span>${esc(c)}</span><small>${list.length}</small></div><div class="grid">${list.map(s =>
+      `<a class="panel card" href="${esc(safeHref(s.url))}" target="_blank" rel="noopener noreferrer">
+        <span class="ic">${esc(s.icon || '🔗')}</span><span class="tt">${esc(s.title)}</span>
+        <span class="x"><button data-e="${s.id}" title="Editar">✎</button><button data-d="${s.id}" title="Borrar">✕</button></span></a>`).join('')}</div></div>`;
+  }).join('') : '<p class="sub">Aún no hay accesos. Agrega el primero con + ACCESO.</p>';
+}
+
 const scFields = (s = {}) => [
   { name: 'title', label: 'Nombre', value: s.title, req: true, ph: 'Mastercam' },
   { name: 'url', label: 'Link (web, carpeta de red o file:///)', value: s.url, req: true, ph: 'https://…' },
+  { name: 'category', label: 'Categoría', value: s.category || '', req: true, ph: 'CNC, Calidad, Correo…', list: [...new Set(S.shortcuts.map(x => x.category || 'General'))] },
   { name: 'icon', label: 'Icono (emoji)', value: s.icon || '🔗' }];
 $('#addShortcut').onclick = async () => {
   const r = await ask('Nuevo acceso', scFields()); if (!r) return;
-  const { error } = await sb.from('shortcuts').insert({ title: r.title, url: fixUrl(r.url), icon: r.icon || '🔗' });
-  error ? toast(error.message) : loadAll();
+  const { error } = await sb.from('shortcuts').insert({ title: r.title, url: fixUrl(r.url), icon: r.icon || '🔗', category: r.category || 'General' });
+  error ? homeErr(error.message + ' — ¿corriste setup3.sql?') : loadAll();
 };
 $('#shortcuts').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; e.preventDefault(); e.stopPropagation();
   if (b.dataset.d) { if (await confirmDlg('¿Borrar este acceso?')) { await sb.from('shortcuts').delete().eq('id', b.dataset.d); loadAll(); } }
   if (b.dataset.e) {
     const s = S.shortcuts.find(x => x.id === b.dataset.e); const r = await ask('Editar acceso', scFields(s)); if (!r) return;
-    await sb.from('shortcuts').update({ title: r.title, url: fixUrl(r.url), icon: r.icon || '🔗' }).eq('id', s.id); loadAll();
+    const { error } = await sb.from('shortcuts').update({ title: r.title, url: fixUrl(r.url), icon: r.icon || '🔗', category: r.category || 'General' }).eq('id', s.id);
+    error ? homeErr(error.message) : loadAll();
   }
 });
+
+/* tareas */
+$('#addTask').onclick = async () => {
+  const r = await ask('Nueva tarea', [
+    { name: 'title', label: 'Tarea', req: true, ph: 'Revisar offsets de la Haas…' },
+    { name: 'priority', label: 'Prioridad', options: [['alta', '🔴 Alta'], ['media', '🟡 Media'], ['baja', '🔵 Baja']], value: 'media' },
+    { name: 'due', label: 'Fecha límite (opcional)', type: 'date' }]); if (!r) return;
+  const { error } = await sb.from('tasks').insert({ title: r.title, priority: r.priority, due: r.due || null });
+  error ? homeErr(error.message + ' — ¿corriste setup3.sql?') : loadAll();
+};
+$('#taskList').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.t) { const t = S.tasks.find(x => x.id === b.dataset.t); t.done = !t.done; renderHome(); await sb.from('tasks').update({ done: t.done }).eq('id', t.id); loadAll(); }
+  if (b.dataset.td) { await sb.from('tasks').delete().eq('id', b.dataset.td); loadAll(); }
+});
+$('#clearDone').onclick = async () => { await sb.from('tasks').delete().eq('done', true); loadAll(); };
+
+/* buscador global (Ctrl+K) */
+const sr = $('#sr'); let srItems = [];
+function srSearch(q) {
+  q = q.trim().toLowerCase(); if (!q) return [];
+  const has = (...a) => a.some(x => String(x || '').toLowerCase().includes(q));
+  const out = [];
+  S.shortcuts.filter(s => has(s.title, s.url, s.category)).forEach(s => out.push({ ic: s.icon || '🔗', t: s.title, sub: 'Acceso · ' + (s.category || 'General'), go: () => window.open(safeHref(s.url), '_blank', 'noopener') }));
+  S.tasks.filter(t => has(t.title)).forEach(t => out.push({ ic: t.done ? '✅' : '☐', t: t.title, sub: 'Tarea' + (t.due ? ' · ' + t.due : ''), go: () => goView('home') }));
+  S.notes.filter(n => has(n.title, n.content)).forEach(n => {
+    const nb = S.notebooks.find(x => x.id === n.notebook_id), i = (n.content || '').toLowerCase().indexOf(q);
+    out.push({ ic: '📝', t: n.title || 'Sin título', sub: 'Nota · ' + (nb ? nb.name : '') + (i >= 0 ? ' · …' + n.content.slice(Math.max(0, i - 25), i + 45).replace(/\s+/g, ' ') + '…' : ''),
+      go: () => { S.nb = n.notebook_id; S.note = n.id; goView('notes'); renderNotebooks(); renderNotes(); renderEditor(); } });
+  });
+  S.folders.filter(f => has(f.name)).forEach(f => out.push({ ic: '📁', t: f.name, sub: 'Carpeta · ' + pathOf(f.id).map(n => n.name).join(' / '), go: () => { S.cwd = f.id; $('#xSearch').value = ''; goView('files'); renderExplorer(); } }));
+  S.files.filter(f => has(f.name)).forEach(f => out.push({ ic: fileIcon(f), t: f.name, sub: 'Archivo · ' + fmtSize(f.size), go: () => { S.cwd = f.folder_id || null; $('#xSearch').value = ''; goView('files'); renderExplorer(); preview(f); } }));
+  return out.slice(0, 40);
+}
+function srRender() {
+  const q = $('#srQ').value; srItems = srSearch(q);
+  $('#srList').innerHTML = !q.trim() ? '<li class="srh">Escribe para buscar en accesos, tareas, notas, carpetas y archivos.</li>'
+    : srItems.length ? srItems.map((r, i) => `<li data-i="${i}"><span class="si">${esc(r.ic)}</span><span class="st"><b>${esc(r.t)}</b><small>${esc(r.sub)}</small></span></li>`).join('') : '<li class="srh">Sin resultados.</li>';
+}
+const srOpen = () => { if (!user) return; $('#srQ').value = ''; srRender(); sr.showModal(); $('#srQ').focus(); };
+const srPick = i => { const r = srItems[i]; if (!r) return; sr.close(); r.go(); };
+$('#btnSearch').onclick = srOpen;
+$('#srQ').oninput = srRender;
+$('#srQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); srPick(0); } });
+$('#srList').addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if (li) srPick(+li.dataset.i); });
+sr.addEventListener('click', e => { if (e.target === sr) sr.close(); });
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); sr.open ? sr.close() : srOpen(); } });
+
+/* animación de arranque */
+function boot() {
+  try { if (sessionStorage.getItem('booted')) return; sessionStorage.setItem('booted', '1'); } catch { }
+  const b = $('#boot'); b.classList.remove('hidden', 'out');
+  setTimeout(() => b.classList.add('out'), 2300); setTimeout(() => b.classList.add('hidden'), 2900);
+}
+
+/* partículas de fondo */
+(function fx() {
+  const c = $('#fx'); if (!c || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const x = c.getContext('2d'); let W, H, P = [];
+  const rs = () => { W = c.width = innerWidth; H = c.height = innerHeight; P = Array.from({ length: Math.min(70, Math.floor(W * H / 24000)) }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .28, vy: (Math.random() - .5) * .28 })); };
+  rs(); addEventListener('resize', rs);
+  (function f() {
+    x.clearRect(0, 0, W, H);
+    for (const p of P) { p.x += p.vx; p.y += p.vy; if (p.x < 0 || p.x > W) p.vx *= -1; if (p.y < 0 || p.y > H) p.vy *= -1; x.fillStyle = 'rgba(79,224,255,.6)'; x.fillRect(p.x, p.y, 1.8, 1.8); }
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) { const d = Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y); if (d < 130) { x.strokeStyle = `rgba(79,224,255,${.16 * (1 - d / 130)})`; x.beginPath(); x.moveTo(P[i].x, P[i].y); x.lineTo(P[j].x, P[j].y); x.stroke(); } }
+    requestAnimationFrame(f);
+  })();
+})();
 
 /* ---------- LIBRETAS ---------- */
 function renderNotebooks() {
