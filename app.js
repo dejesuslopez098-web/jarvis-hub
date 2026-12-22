@@ -59,7 +59,7 @@ sb.auth.onAuthStateChange((_ev, session) => {
   const nu = session?.user || null;
   if (nu?.id === user?.id) return;
   user = nu;
-  if (user) { showLogin(false); boot(); $('#who').textContent = user.email; $('#acct').textContent = 'Sesión: ' + user.email; loadAll(); }
+  if (user) { showLogin(false); boot(); $('#who').textContent = 'Jose De Jesus Lopez Morales'; $('#acct').textContent = 'Sesión: ' + user.email; loadAll(); }
   else showLogin(true);
 });
 sb.auth.getSession().then(({ data }) => { if (!data.session) showLogin(true); });
