@@ -73,7 +73,7 @@ async function loadAll() {
   const err = [a, b, c, d].find(r => r.error);
   if (err) toast('Error de base de datos: ' + err.error.message + ' (¿corriste setup.sql?)');
   S.shortcuts = a.data || []; S.notebooks = b.data || []; S.notes = c.data || []; S.files = d.data || []; S.folders = f.data || [];
-  if (f.error) showErr('Falta ejecutar setup2.sql en Supabase (SQL Editor) para activar las carpetas.');
+  if (f.error) showErr('Carpetas: ' + f.error.message + ' [' + (f.error.code || '') + ']');
   if (!S.notebooks.length && !S._seeded && !b.error) {   // primera vez: libreta y nota de ejemplo
     S._seeded = true;
     const nb = await sb.from('notebooks').insert({ name: 'General' }).select().single();
